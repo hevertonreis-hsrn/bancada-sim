@@ -67,3 +67,36 @@ TEST_CASE("sinal sem cruzamento nao tem gatilho") {
     const std::vector<double> s{0.0, 0.1, 0.2};
     REQUIRE_FALSE(scope::findRisingEdge(s, 0.5).has_value());
 }
+
+TEST_CASE("decimacao divide as amostras em colunas com minimo e maximo") {
+    std::vector<double> ramp;
+    for (int i = 0; i < 1000; ++i) ramp.push_back(i);
+
+    const auto cols = scope::decimateMinMax(ramp, 10);
+    REQUIRE(cols.size() == 10);
+    REQUIRE(near(cols[0].min, 0.0));
+    REQUIRE(near(cols[0].max, 99.0));
+    REQUIRE(near(cols[9].min, 900.0));
+    REQUIRE(near(cols[9].max, 999.0));
+}
+
+TEST_CASE("decimacao preserva um pico de uma unica amostra") {
+    std::vector<double> s(1000, 0.0);
+    s[537] = 5.0;  // pulso isolado dentro da coluna 5 (índices 500 a 599)
+
+    const auto cols = scope::decimateMinMax(s, 10);
+    REQUIRE(near(cols[5].max, 5.0));
+    REQUIRE(near(cols[5].min, 0.0));
+}
+
+TEST_CASE("com menos amostras do que colunas, cada amostra vira uma coluna") {
+    const auto cols = scope::decimateMinMax({1.0, 2.0, 3.0}, 10);
+    REQUIRE(cols.size() == 3);
+    REQUIRE(near(cols[1].min, 2.0));
+    REQUIRE(near(cols[1].max, 2.0));
+}
+
+TEST_CASE("zero colunas eh rejeitado e entrada vazia devolve vazio") {
+    REQUIRE_THROWS_AS(scope::decimateMinMax({1.0}, 0), std::invalid_argument);
+    REQUIRE(scope::decimateMinMax({}, 10).empty());
+}
