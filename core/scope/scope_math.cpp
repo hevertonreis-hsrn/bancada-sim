@@ -20,7 +20,7 @@ double secondsToDivisions(double seconds, double secondsPerDiv) {
 
 double divisionsToNdc(double divisions, double totalDivisions) {
     if (totalDivisions <= 0.0) {
-        throw std::invalid_argument("número de divisões deve ser positivo");
+        throw std::invalid_argument("numero de divisoes deve ser positivo");
     }
     // Metade da tela, em divisões, corresponde a 1 em coordenada normalizada
     return divisions / (totalDivisions / 2.0);
@@ -40,7 +40,7 @@ std::optional<std::size_t> findRisingEdge(const std::vector<double>& samples,
 
 std::vector<MinMax> decimateMinMax(const std::vector<double>& samples, std::size_t columns) {
     if (columns == 0) {
-        throw std::invalid_argument("número de colunas deve ser positivo");
+        throw std::invalid_argument("numero de colunas deve ser positivo");
     }
     const std::size_t n = samples.size();
     const std::size_t outCount = std::min(columns, n);

@@ -1,6 +1,5 @@
 find_package(OpenGL REQUIRED)
 
-# Dear ImGui: compilamos os arquivos-fonte diretamente, com o backend de GLFW e OpenGL 3
 add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -13,5 +12,12 @@ target_include_directories(imgui PUBLIC
   ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC glfw OpenGL::GL)
 
-add_executable(bancada_app main.cpp)
-target_link_libraries(bancada_app PRIVATE imgui)
+# GLAD: carrega as funções do OpenGL 3.3 em tempo de execução
+add_library(glad STATIC ${CMAKE_SOURCE_DIR}/third_party/glad/src/gl.c)
+target_include_directories(glad PUBLIC ${CMAKE_SOURCE_DIR}/third_party/glad/include)
+target_link_libraries(glad PUBLIC ${CMAKE_DL_LIBS})
+
+add_executable(bancada_app
+  main.cpp
+  scope/trace_renderer.cpp)
+target_link_libraries(bancada_app PRIVATE imgui glad bancada_core)
