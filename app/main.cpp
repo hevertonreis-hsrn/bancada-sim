@@ -1,18 +1,68 @@
+#define GLFW_INCLUDE_NONE
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+#include <cmath>
 #include <cstdio>
-#include <GLFW/glfw3.h>   // também inclui o cabeçalho do OpenGL
+#include <vector>
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
+#include "scope/scope_math.h"
+#include "scope/trace_renderer.h"
 
-static void onGlfwError(int code, const char* description) {
+namespace {
+
+constexpr std::size_t kColumns = 1600;  // uma coluna por pixel, na largura atual
+
+void onGlfwError(int code, const char* description) {
     std::fprintf(stderr, "GLFW erro %d: %s\n", code, description);
 }
+
+// 10 ms de senoide de 2 Vp a 1 kHz, com passo de 1 µs (o cenário do protótipo)
+std::vector<double> makeSineSamples() {
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kAmplitude = 2.0;
+    constexpr double kFrequency = 1000.0;
+    constexpr double kStep = 1e-6;
+    constexpr std::size_t kCount = 10001;
+
+    std::vector<double> samples;
+    samples.reserve(kCount);
+    for (std::size_t i = 0; i < kCount; ++i) {
+        samples.push_back(kAmplitude * std::sin(2.0 * kPi * kFrequency * i * kStep));
+    }
+    return samples;
+}
+
+// Decimação min/max, convertida para NDC: dois vértices por coluna, de mínimo a máximo
+std::vector<float> buildTraceVertices(const std::vector<double>& samples,
+                                      std::size_t columns,
+                                      double voltsPerDiv) {
+    constexpr double kVerticalDivisions = 8.0;
+    const auto cols = scope::decimateMinMax(samples, columns);
+
+    std::vector<float> xy;
+    xy.reserve(cols.size() * 4);
+    for (std::size_t i = 0; i < cols.size(); ++i) {
+        const float x = static_cast<float>(-1.0 + 2.0 * (i + 0.5) / cols.size());
+        const double yMin = scope::divisionsToNdc(
+            scope::voltsToDivisions(cols[i].min, voltsPerDiv, 0.0), kVerticalDivisions);
+        const double yMax = scope::divisionsToNdc(
+            scope::voltsToDivisions(cols[i].max, voltsPerDiv, 0.0), kVerticalDivisions);
+        xy.push_back(x);
+        xy.push_back(static_cast<float>(yMin));
+        xy.push_back(x);
+        xy.push_back(static_cast<float>(yMax));
+    }
+    return xy;
+}
+
+}  // namespace
 
 int main() {
     glfwSetErrorCallback(onGlfwError);
     if (!glfwInit()) return 1;
 
-    // Pedimos um contexto OpenGL 3.3 de núcleo, que é o que o ImGui e os shaders vão usar
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -23,7 +73,16 @@ int main() {
         return 1;
     }
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(1);  // sincroniza com a taxa de atualização da tela
+    glfwSwapInterval(1);
+
+    // As funções do OpenGL só existem depois que o contexto está ativo
+    if (!gladLoadGL(glfwGetProcAddress)) {
+        std::fprintf(stderr, "falha ao carregar funções do OpenGL\n");
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return 1;
+    }
+    std::printf("Renderizador: %s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -31,31 +90,36 @@ int main() {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
-    while (!glfwWindowShouldClose(window)) {
-        // 1. Processa eventos do sistema (teclado, mouse, redimensionamento)
-        glfwPollEvents();
+    {
+        // O renderer precisa ser destruído antes do contexto OpenGL, por isso fica num bloco próprio
+        TraceRenderer trace;
+        trace.setVertices(buildTraceVertices(makeSineSamples(), kColumns, 1.0));
 
-        // 2. Prepara um novo quadro do ImGui
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
+        while (!glfwWindowShouldClose(window)) {
+            glfwPollEvents();
 
-        // 3. Descreve a interface deste quadro (modo imediato)
-        ImGui::Begin("Bancada");
-        ImGui::Text("Simulador em desenvolvimento");
-        ImGui::End();
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
 
-        // 4. Gera a lista de comandos de desenho e limpa a tela
-        ImGui::Render();
-        int width, height;
-        glfwGetFramebufferSize(window, &width, &height);
-        glViewport(0, 0, width, height);
-        glClearColor(0.08f, 0.09f, 0.10f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+            ImGui::Begin("Bancada");
+            ImGui::Text("%.0f FPS", ImGui::GetIO().Framerate);
+            ImGui::Text("GPU: %s", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+            ImGui::Text("Traço: %zu colunas", kColumns);
+            ImGui::End();
 
-        // 5. Envia os comandos para a GPU e mostra o quadro pronto
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        glfwSwapBuffers(window);
+            ImGui::Render();
+            int width, height;
+            glfwGetFramebufferSize(window, &width, &height);
+            glViewport(0, 0, width, height);
+            glClearColor(0.08f, 0.09f, 0.10f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+
+            // A cena vem antes da interface, para o painel ficar por cima
+            trace.draw(0.2f, 1.0f, 0.5f);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            glfwSwapBuffers(window);
+        }
     }
 
     ImGui_ImplOpenGL3_Shutdown();
