@@ -7,7 +7,8 @@ add_executable(core_tests
   scope_grid_test.cpp
   trace_geometry_test.cpp
   phosphor_test.cpp
-  subframe_test.cpp)
+  subframe_test.cpp
+  statistics_test.cpp)
 
 target_link_libraries(core_tests PRIVATE bancada_core Catch2::Catch2WithMain)
 copy_ngspice_dll(core_tests)

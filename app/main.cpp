@@ -1,12 +1,14 @@
 #define GLFW_INCLUDE_NONE
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <vector>
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
+#include "perf/statistics.h"
 #include "scope/phosphor.h"
 #include "scope/phosphor_renderer.h"
 #include "scope/scope_grid.h"
@@ -23,6 +25,31 @@ namespace
     constexpr double kWindowWidthPx = 1600.0;
     constexpr double kPhosphorHalfLifeSeconds = 0.2; // tempo até metade da intensidade cair
     constexpr int kSubframes = 4;                    // fases intermediárias por quadro
+    constexpr std::size_t kReportEvery = 120;        // quadros entre dois relatórios de desempenho
+
+    using Clock = std::chrono::steady_clock;
+
+    double msBetween(Clock::time_point from, Clock::time_point to)
+    {
+        return std::chrono::duration<double, std::milli>(to - from).count();
+    }
+
+    // Tempos de cada etapa, em milissegundos, coletados entre dois relatórios
+    struct FrameStats
+    {
+        std::vector<double> frame; // intervalo entre quadros
+        std::vector<double> sine;  // gerar a senoide
+        std::vector<double> build; // decimar e montar os triângulos
+        std::vector<double> draw;  // enviar à GPU e desenhar o feixe
+
+        void clear()
+        {
+            frame.clear();
+            sine.clear();
+            build.clear();
+            draw.clear();
+        }
+    };
 
     void onGlfwError(int code, const char *description)
     {
@@ -157,6 +184,7 @@ int main()
         double builtPhase = 0.0;    // fase usada no último envio de vértices do traço
         double previousPhase = 0.0; // fase do quadro anterior, para gerar os subquadros
         double lastTime = glfwGetTime();
+        FrameStats stats;
 
         while (!glfwWindowShouldClose(window))
         {
@@ -165,6 +193,7 @@ int main()
             const double now = glfwGetTime();
             const double dt = now - lastTime;
             lastTime = now;
+            stats.frame.push_back(dt * 1000.0);
 
             // Com animação, a fase avança no tempo: 2 voltas por segundo, ajuste aqui
             const double phase = 2.0 * kPi * 2.0 * now;
@@ -212,8 +241,18 @@ int main()
                 const float subStep = static_cast<float>(scope::subframeIntensity(step, kSubframes));
                 for (double p : phases)
                 {
-                    trace.setVertices(buildTraceVertices(makeSineSamples(p), kColumns, 1.0));
+                    const auto t0 = Clock::now();
+                    const auto samplesOfPhase = makeSineSamples(p);
+                    const auto t1 = Clock::now();
+                    const auto xy = buildTraceVertices(samplesOfPhase, kColumns, 1.0);
+                    const auto t2 = Clock::now();
+                    trace.setVertices(xy);
                     phosphor.drawBeam(trace, subStep * 0.2f, subStep * 1.0f, subStep * 0.5f);
+                    const auto t3 = Clock::now();
+
+                    stats.sine.push_back(msBetween(t0, t1));
+                    stats.build.push_back(msBetween(t1, t2));
+                    stats.draw.push_back(msBetween(t2, t3));
                 }
 
                 previousPhase = phase;
@@ -236,6 +275,21 @@ int main()
             // A interface vem por último, para ficar por cima
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             glfwSwapBuffers(window);
+
+            // Relatório: medianas das etapas, para não deixar um pico isolado distorcer o resultado
+            if (stats.frame.size() >= kReportEvery)
+            {
+                std::printf("[perf] quadro %.2f ms", perf::median(stats.frame));
+                if (!stats.sine.empty())
+                {
+                    std::printf(" | senoide %.3f ms | vertices %.3f ms | envio+desenho %.3f ms",
+                                perf::median(stats.sine),
+                                perf::median(stats.build),
+                                perf::median(stats.draw));
+                }
+                std::printf(" (medianas de %zu quadros)\n", stats.frame.size());
+                stats.clear();
+            }
         }
     }
 
