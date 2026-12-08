@@ -8,11 +8,12 @@
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
 #include "scope/phosphor.h"
-#include "scope/scope_math.h"
+#include "scope/phosphor_renderer.h"
 #include "scope/scope_grid.h"
+#include "scope/scope_math.h"
+#include "scope/subframe.h"
 #include "scope/trace_geometry.h"
 #include "scope/trace_renderer.h"
-#include "scope/phosphor_renderer.h"
 
 namespace
 {
@@ -21,6 +22,7 @@ namespace
     constexpr std::size_t kColumns = 1600; // uma coluna por pixel, na largura atual
     constexpr double kWindowWidthPx = 1600.0;
     constexpr double kPhosphorHalfLifeSeconds = 0.2; // tempo até metade da intensidade cair
+    constexpr int kSubframes = 4;                    // fases intermediárias por quadro
 
     void onGlfwError(int code, const char *description)
     {
@@ -151,6 +153,9 @@ int main()
         PhosphorRenderer phosphor;
 
         bool animate = false;
+        bool wasAnimating = false;
+        double builtPhase = 0.0;    // fase usada no último envio de vértices do traço
+        double previousPhase = 0.0; // fase do quadro anterior, para gerar os subquadros
         double lastTime = glfwGetTime();
 
         while (!glfwWindowShouldClose(window))
@@ -161,6 +166,9 @@ int main()
             const double dt = now - lastTime;
             lastTime = now;
 
+            // Com animação, a fase avança no tempo: 2 voltas por segundo, ajuste aqui
+            const double phase = 2.0 * kPi * 2.0 * now;
+
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
@@ -170,15 +178,9 @@ int main()
             ImGui::Text("GPU: %s", reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
             ImGui::Text("Traço: %zu colunas", kColumns);
             ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
+            ImGui::Text("Subquadros por quadro: %d", kSubframes);
             ImGui::Checkbox("Animar fase (teste do rastro)", &animate);
             ImGui::End();
-
-            // Com animação, a fase avança no tempo: o rastro aparece atrás da onda
-            if (animate)
-            {
-                const double phase = 2.0 * kPi * 2.0 * now; // 2 voltas por segundo: ajuste aqui
-                trace.setVertices(buildTraceVertices(makeSineSamples(phase), kColumns, 1.0));
-            }
 
             ImGui::Render();
 
@@ -187,7 +189,6 @@ int main()
             phosphor.resize(width, height);
 
             // Fração renovada por quadro: a mesma no apagamento e no brilho do feixe.
-            // Assim, um pixel atingido em todos os quadros estabiliza em brilho 1.
             const double retained = scope::retainedFraction(dt, kPhosphorHalfLifeSeconds);
             const float step = static_cast<float>(1.0 - retained);
 
@@ -199,7 +200,37 @@ int main()
             grid.draw(0.18f, 0.22f, 0.20f);
 
             phosphor.beginFrame(step);
-            phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
+            if (animate)
+            {
+                // Ao ligar a animação, começa na fase atual para não haver salto
+                if (!wasAnimating)
+                    previousPhase = phase;
+
+                // Subquadros: fases intermediárias entre o quadro anterior e este,
+                // cada uma com uma parte igual da intensidade do quadro
+                const auto phases = scope::subframePhases(previousPhase, phase, kSubframes);
+                const float subStep = static_cast<float>(scope::subframeIntensity(step, kSubframes));
+                for (double p : phases)
+                {
+                    trace.setVertices(buildTraceVertices(makeSineSamples(p), kColumns, 1.0));
+                    phosphor.drawBeam(trace, subStep * 0.2f, subStep * 1.0f, subStep * 0.5f);
+                }
+
+                previousPhase = phase;
+                builtPhase = phase;
+            }
+            else
+            {
+                // Sem animação, o traço fica na fase 0: reenvia os vértices só uma vez, ao parar
+                if (builtPhase != 0.0)
+                {
+                    trace.setVertices(buildTraceVertices(makeSineSamples(0.0), kColumns, 1.0));
+                    builtPhase = 0.0;
+                }
+                phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
+            }
+            wasAnimating = animate;
+
             phosphor.present(width, height);
 
             // A interface vem por último, para ficar por cima
