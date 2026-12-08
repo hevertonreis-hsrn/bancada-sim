@@ -42,6 +42,7 @@ add_library(bancada_core STATIC
   core/scope/trace_geometry.cpp
   core/scope/phosphor.cpp
   core/scope/subframe.cpp
+  core/scope/glow_kernel.cpp
   core/perf/statistics.cpp)
 target_include_directories(bancada_core PUBLIC
   ${CMAKE_SOURCE_DIR}/core

@@ -1,32 +1,34 @@
 # Desempenho
 
-Este documento registra as medições de desempenho do simulador, com as condições de cada uma e a conclusão tirada delas. Cada medição usa a mediana de várias execuções, porque o sistema operacional introduz ruído grande em tempos pequenos.
+Este documento registra as medições de desempenho do simulador e do osciloscópio, com as condições de cada uma e a conclusão tirada delas. Cada medição usa a mediana de várias execuções, porque o sistema operacional introduz ruído grande em tempos pequenos.
 
-## Condições
+## Simulação
 
-- **Sistema:** Windows 11, notebook (modelo da CPU e da GPU não registrado).
+### Condições
+
+- **Sistema:** Windows 11, notebook (modelo da CPU não registrado; GPU Intel UHD Graphics).
 - **Build:** Release, MSVC (Visual Studio 2026).
 - **Motor:** ngspice 42, em modo shared library (DLL do KiCad 8.0).
 - **Circuito:** RC passa-baixas, com V1 = 5 V, R1 = 1 kΩ e C1 = 1 µF.
 - **Medição:** `simcli.exe` com `std::chrono::steady_clock`, separando carga da DLL, simulação e leitura dos dados.
 
-## Resultados
+### Resultados
 
-### Cenário de 5 ms (passo de 1 µs, 5 011 pontos)
+#### Cenário de 5 ms (passo de 1 µs, 5 011 pontos)
 
 | Build | Simulação (mediana) | Faixa observada | Execuções |
 |---|---|---|---|
 | Debug | 14,7 ms | 10,8 a 31,6 ms | 10 |
 | Release | 13,6 ms | 11,0 a 15,6 ms | 10 |
 
-### Cenário de 1 s (passo de 1 µs, 1 000 011 pontos)
+#### Cenário de 1 s (passo de 1 µs, 1 000 011 pontos)
 
 | Build | Simulação (mediana) | Leitura (mediana) | Execuções |
 |---|---|---|---|
 | Debug | 1 923 ms | 4,7 ms | 10 |
 | Release | 1 896 ms | 2,3 ms | 20 |
 
-### Cenário de 1 s com `tmax` = 10 µs (100 015 pontos)
+#### Cenário de 1 s com `tmax` = 10 µs (100 015 pontos)
 
 | Build | Simulação (mediana) | Leitura (mediana) | Execuções |
 |---|---|---|---|
@@ -34,7 +36,7 @@ Este documento registra as medições de desempenho do simulador, com as condiç
 
 A carga da DLL ficou entre 11 e 17 ms em todos os cenários, sem diferença relevante entre eles.
 
-## Conclusões
+### Conclusões
 
 1. **O build Release quase não muda a simulação.** A diferença fica em torno de 1%, dentro do ruído. O trabalho pesado está dentro da DLL do ngspice, que já vem otimizada. O ganho do Release aparece só no código do projeto, na leitura dos dados.
 
@@ -46,13 +48,61 @@ A carga da DLL ficou entre 11 e 17 ms em todos os cenários, sem diferença rele
 
 5. **A leitura dos dados também ficou mais rápida**, porque há menos pontos para copiar: de 2,3 ms para 0,40 ms.
 
-## Limitações
+### Limitações da simulação
 
 - A precisão foi verificada só para um circuito suave, com constante de tempo de 1 ms. Um circuito com transientes rápidos pode exigir passos menores. Por isso o `tmax` é um parâmetro explícito, e não um valor padrão.
 - O teste de 1 kHz (senoide) ainda não foi repetido com `tmax`. Precisa ser verificado antes de usar o parâmetro com o osciloscópio.
 - O custo fixo por execução (carga e configuração do solver) não foi otimizado.
 
+## Renderização do osciloscópio
+
+### Condições
+
+- **Sistema:** Windows 11, notebook, GPU Intel UHD Graphics, vsync ligado (intervalo alvo de 16,7 ms).
+- **Build:** Debug e Release, MSVC (Visual Studio 2026).
+- **Janela:** 1600 × 900 pixels, 1600 colunas de decimação, MSAA 4×.
+- **Cena:** senoide de 2 Vp a 1 kHz, em 10 ms, com 1 V/div.
+- **Fósforo:** meia-vida de 200 ms, acumulador RGBA16F.
+- **Animação:** 4 subquadros por quadro, fase avançando 2 voltas por segundo.
+- **Medição:** `steady_clock` por etapa, com a mediana de cada 120 quadros. Uma execução por build (12 relatórios com animação em Debug, 8 em Release).
+
+### Resultados
+
+Faixas observadas por relatório, com a animação ligada:
+
+| Build | Intervalo entre quadros | Gerar senoide (por subquadro) | Montar vértices (por subquadro) | Enviar e desenhar (por subquadro) |
+|---|---|---|---|---|
+| Debug | 16,66 a 20,43 ms | 0,91 a 1,16 ms | 2,60 a 3,38 ms | 0,099 a 0,125 ms |
+| Release | 16,63 a 16,71 ms | 0,138 a 0,159 ms | 0,120 a 0,164 ms | 0,074 a 0,109 ms |
+
+Em Release, o custo total de CPU por quadro fica em torno de 1,5 ms, que é cerca de 9% do orçamento de 16,7 ms.
+
+### Conclusões
+
+1. **Release mantém o intervalo travado no vsync com a animação ligada.** O custo de CPU por quadro é de cerca de 1,5 ms, com folga de mais de 90% do orçamento.
+
+2. **Debug não consegue manter 60 FPS com a animação.** O custo de CPU sobe para cerca de 16 ms por quadro, quase todo o orçamento. Qualquer pico vira atraso visível, e o intervalo fica entre 17 e 20 ms (cerca de 54 FPS). Como o build de usuário é o Release, a Debug não é referência para decisões de desempenho.
+
+3. **Em Debug, montar os vértices é o maior custo** (cerca de 70% do tempo por subquadro). Em Release, geração da senoide e montagem dos vértices pesam quase igual, e o desenho é pequeno. O build Debug do MSVC desativa otimizações e ativa verificações de depuração da biblioteca padrão, o que pesa mais em laços com `push_back` e alocações.
+
+4. **O número de subquadros é o principal multiplicador de custo.** Cada subquadro repete geração da senoide e montagem dos vértices. Diminuí-lo reduz o custo, mas aumenta a falha entre os passos do rastro.
+
+### Limitações da renderização
+
+- Cada build foi medido em uma execução. Repetir em outras sessões antes de comparar valores finos.
+- O custo de GPU do brilho em volta do traço ainda não foi medido. Esse efeito precisa de uma nova medição antes de ser incorporado.
+- A medição vale para a janela de 1600 × 900 e para uma GPU integrada. Em outra resolução, o número de colunas e o custo mudam.
+- O intervalo entre quadros inclui a espera do vsync, então ele mostra se o quadro cabe no orçamento, e não o custo exato do desenho.
+
+## Conclusões gerais
+
+- A simulação fica dentro da DLL do ngspice, e o caminho de ganho é reduzir passos do solver com `tmax`, não trocar o build.
+- A renderização está dentro do orçamento de 60 FPS no build Release, com folga, e o gargalo em Debug é a geração de vértices.
+- As próximas otimizações devem ser decididas com medição em Release, incluindo o custo de GPU do brilho.
+
 ## Como reproduzir
+
+### Simulação
 
 ```powershell
 cmake --build build --config Release
@@ -61,3 +111,12 @@ cmake --build build --config Release
 ```
 
 Execute cada comando pelo menos dez vezes e use a mediana. Descarte a primeira execução, que costuma ser mais lenta por causa do cache do sistema.
+
+### Renderização
+
+```powershell
+cmake --build build --config Release
+.\build\app\Release\bancada_app.exe
+```
+
+Ligue o checkbox **Animar fase** e espere ao menos 120 quadros para cada relatório. O console imprime as medianas no formato `[perf] quadro ... | senoide ... | vertices ... | envio+desenho ...`. Compare sempre o build Release com o Release.
