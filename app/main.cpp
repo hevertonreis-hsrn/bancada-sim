@@ -7,26 +7,29 @@
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
+#include "scope/phosphor.h"
 #include "scope/scope_math.h"
 #include "scope/scope_grid.h"
 #include "scope/trace_geometry.h"
 #include "scope/trace_renderer.h"
+#include "scope/phosphor_renderer.h"
 
 namespace
 {
 
+    constexpr double kPi = 3.14159265358979323846;
     constexpr std::size_t kColumns = 1600; // uma coluna por pixel, na largura atual
     constexpr double kWindowWidthPx = 1600.0;
+    constexpr double kPhosphorHalfLifeSeconds = 0.2; // tempo até metade da intensidade cair
 
     void onGlfwError(int code, const char *description)
     {
         std::fprintf(stderr, "GLFW erro %d: %s\n", code, description);
     }
 
-    // 10 ms de senoide de 2 Vp a 1 kHz, com passo de 1 µs (o cenário do protótipo)
-    std::vector<double> makeSineSamples()
+    // 10 ms de senoide de 2 Vp a 1 kHz, com passo de 1 µs; 'phase' desloca a onda no tempo
+    std::vector<double> makeSineSamples(double phase)
     {
-        constexpr double kPi = 3.14159265358979323846;
         constexpr double kAmplitude = 2.0;
         constexpr double kFrequency = 1000.0;
         constexpr double kStep = 1e-6;
@@ -36,7 +39,7 @@ namespace
         samples.reserve(kCount);
         for (std::size_t i = 0; i < kCount; ++i)
         {
-            samples.push_back(kAmplitude * std::sin(2.0 * kPi * kFrequency * i * kStep));
+            samples.push_back(kAmplitude * std::sin(2.0 * kPi * kFrequency * i * kStep + phase));
         }
         return samples;
     }
@@ -138,16 +141,25 @@ int main()
     ImGui_ImplOpenGL3_Init("#version 330");
 
     {
-        // Os renderers precisam ser destruídos antes do contexto OpenGL, por isso ficam num bloco próprio
+        // Os recursos precisam ser destruídos antes do contexto OpenGL, por isso ficam num bloco próprio
         TraceRenderer grid{Primitive::Lines};
         grid.setVertices(buildGridVertices(10, 8)); // 10 horizontais e 8 verticais, como no VSM
 
         TraceRenderer trace{Primitive::Triangles};
-        trace.setVertices(buildTraceVertices(makeSineSamples(), kColumns, 1.0));
+        trace.setVertices(buildTraceVertices(makeSineSamples(0.0), kColumns, 1.0));
+
+        PhosphorRenderer phosphor;
+
+        bool animate = false;
+        double lastTime = glfwGetTime();
 
         while (!glfwWindowShouldClose(window))
         {
             glfwPollEvents();
+
+            const double now = glfwGetTime();
+            const double dt = now - lastTime;
+            lastTime = now;
 
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
@@ -157,19 +169,40 @@ int main()
             ImGui::Text("%.0f FPS", ImGui::GetIO().Framerate);
             ImGui::Text("GPU: %s", reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
             ImGui::Text("Traço: %zu colunas", kColumns);
+            ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
+            ImGui::Checkbox("Animar fase (teste do rastro)", &animate);
             ImGui::End();
 
+            // Com animação, a fase avança no tempo: o rastro aparece atrás da onda
+            if (animate)
+            {
+                const double phase = 2.0 * kPi * 2.0 * now; // 2 voltas por segundo: ajuste aqui
+                trace.setVertices(buildTraceVertices(makeSineSamples(phase), kColumns, 1.0));
+            }
+
             ImGui::Render();
+
             int width, height;
             glfwGetFramebufferSize(window, &width, &height);
+            phosphor.resize(width, height);
+
+            // Fração renovada por quadro: a mesma no apagamento e no brilho do feixe.
+            // Assim, um pixel atingido em todos os quadros estabiliza em brilho 1.
+            const double retained = scope::retainedFraction(dt, kPhosphorHalfLifeSeconds);
+            const float step = static_cast<float>(1.0 - retained);
+
             glViewport(0, 0, width, height);
             glClearColor(0.08f, 0.09f, 0.10f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
 
-            // A cena vem antes da interface, para o painel ficar por cima.
-            // A grade fica atrás do traço.
+            // A grade vai direto para a tela; o traço passa pelo acumulador de fósforo
             grid.draw(0.18f, 0.22f, 0.20f);
-            trace.draw(0.2f, 1.0f, 0.5f);
+
+            phosphor.beginFrame(step);
+            phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
+            phosphor.present(width, height);
+
+            // A interface vem por último, para ficar por cima
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             glfwSwapBuffers(window);
         }
