@@ -9,12 +9,14 @@
 #include "backends/imgui_impl_opengl3.h"
 #include "scope/scope_math.h"
 #include "scope/scope_grid.h"
+#include "scope/trace_geometry.h"
 #include "scope/trace_renderer.h"
 
 namespace
 {
 
     constexpr std::size_t kColumns = 1600; // uma coluna por pixel, na largura atual
+    constexpr double kWindowWidthPx = 1600.0;
 
     void onGlfwError(int code, const char *description)
     {
@@ -39,7 +41,7 @@ namespace
         return samples;
     }
 
-    // Decimação min/max, convertida para NDC: dois vértices por coluna, de mínimo a máximo
+    // Decimação min/max, convertida para NDC e depois para retângulos de 2 px de largura
     std::vector<float> buildTraceVertices(const std::vector<double> &samples,
                                           std::size_t columns,
                                           double voltsPerDiv)
@@ -47,19 +49,31 @@ namespace
         constexpr double kVerticalDivisions = 8.0;
         const auto cols = scope::decimateMinMax(samples, columns);
 
-        std::vector<float> xy;
-        xy.reserve(cols.size() * 4);
+        std::vector<scope::Column> ndc;
+        ndc.reserve(cols.size());
         for (std::size_t i = 0; i < cols.size(); ++i)
         {
-            const float x = static_cast<float>(-1.0 + 2.0 * (i + 0.5) / cols.size());
-            const double yMin = scope::divisionsToNdc(
-                scope::voltsToDivisions(cols[i].min, voltsPerDiv, 0.0), kVerticalDivisions);
-            const double yMax = scope::divisionsToNdc(
-                scope::voltsToDivisions(cols[i].max, voltsPerDiv, 0.0), kVerticalDivisions);
-            xy.push_back(x);
-            xy.push_back(static_cast<float>(yMin));
-            xy.push_back(x);
-            xy.push_back(static_cast<float>(yMax));
+            ndc.push_back({
+                -1.0 + 2.0 * (i + 0.5) / cols.size(),
+                scope::divisionsToNdc(
+                    scope::voltsToDivisions(cols[i].min, voltsPerDiv, 0.0), kVerticalDivisions),
+                scope::divisionsToNdc(
+                    scope::voltsToDivisions(cols[i].max, voltsPerDiv, 0.0), kVerticalDivisions),
+            });
+        }
+
+        // A tela tem 2 unidades NDC em kWindowWidthPx pixels: 1 px = 2 / kWindowWidthPx.
+        // Meia largura de 1 px deixa cada coluna com 2 px de largura.
+        constexpr double kHalfWidthPx = 1.0;
+        const double halfWidth = kHalfWidthPx * 2.0 / kWindowWidthPx;
+        const auto pts = scope::columnTriangles(ndc, halfWidth);
+
+        std::vector<float> xy;
+        xy.reserve(pts.size() * 2);
+        for (const auto &p : pts)
+        {
+            xy.push_back(static_cast<float>(p.x));
+            xy.push_back(static_cast<float>(p.y));
         }
         return xy;
     }
@@ -125,10 +139,10 @@ int main()
 
     {
         // Os renderers precisam ser destruídos antes do contexto OpenGL, por isso ficam num bloco próprio
-        TraceRenderer grid;
+        TraceRenderer grid{Primitive::Lines};
         grid.setVertices(buildGridVertices(10, 8)); // 10 horizontais e 8 verticais, como no VSM
 
-        TraceRenderer trace;
+        TraceRenderer trace{Primitive::Triangles};
         trace.setVertices(buildTraceVertices(makeSineSamples(), kColumns, 1.0));
 
         while (!glfwWindowShouldClose(window))
