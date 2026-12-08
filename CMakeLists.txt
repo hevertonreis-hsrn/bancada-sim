@@ -40,7 +40,8 @@ add_library(bancada_core STATIC
   core/scope/scope_math.cpp
   core/scope/scope_grid.cpp
   core/scope/trace_geometry.cpp
-  core/scope/phosphor.cpp)
+  core/scope/phosphor.cpp
+  core/scope/subframe.cpp)
 target_include_directories(bancada_core PUBLIC
   ${CMAKE_SOURCE_DIR}/core
   ${CMAKE_SOURCE_DIR}/core/engine)
