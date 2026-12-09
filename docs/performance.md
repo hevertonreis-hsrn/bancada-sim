@@ -120,3 +120,12 @@ cmake --build build --config Release
 ```
 
 Ligue o checkbox **Animar fase** e espere ao menos 120 quadros para cada relatório. O console imprime as medianas no formato `[perf] quadro ... | senoide ... | vertices ... | envio+desenho ...`. Compare sempre o build Release com o Release.
+
+### Renderização: custo do halo na GPU (Release, Intel UHD Graphics, 1600 × 900)
+
+| Estado | Mediana do `present` | Faixa observada | Amostras |
+|---|---|---|---|
+| Halo ligado | 4,76 ms | 4,08 a 5,68 ms | 21 relatórios de 120 quadros |
+| Halo desligado | 1,76 ms | 1,25 a 2,12 ms | 17 relatórios de 120 quadros |
+
+O halo custa cerca de 3 ms por quadro na GPU. O custo não muda com a animação, porque depende do tamanho da tela. Sem o halo, a composição base já custa 1,76 ms (MSAA 4× em 1600 × 900). Não foi medido o quadro inteiro na GPU: o total ainda precisa de um cronômetro do início do quadro até o swap.

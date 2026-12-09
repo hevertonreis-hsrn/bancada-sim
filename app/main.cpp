@@ -8,6 +8,7 @@
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
+#include "gpu/gpu_timer.h"
 #include "perf/statistics.h"
 #include "scope/phosphor.h"
 #include "scope/phosphor_renderer.h"
@@ -25,6 +26,7 @@ namespace
     constexpr double kWindowWidthPx = 1600.0;
     constexpr double kPhosphorHalfLifeSeconds = 0.2; // tempo até metade da intensidade cair
     constexpr int kSubframes = 4;                    // fases intermediárias por quadro
+    constexpr float kGlowGain = 0.6f;                // força do halo quando ligado
     constexpr std::size_t kReportEvery = 120;        // quadros entre dois relatórios de desempenho
 
     using Clock = std::chrono::steady_clock;
@@ -41,6 +43,7 @@ namespace
         std::vector<double> sine;  // gerar a senoide
         std::vector<double> build; // decimar e montar os triângulos
         std::vector<double> draw;  // enviar à GPU e desenhar o feixe
+        std::vector<double> gpu;   // tempo de GPU do present, com o halo ligado ou não
 
         void clear()
         {
@@ -48,6 +51,7 @@ namespace
             sine.clear();
             build.clear();
             draw.clear();
+            gpu.clear();
         }
     };
 
@@ -178,9 +182,11 @@ int main()
         trace.setVertices(buildTraceVertices(makeSineSamples(0.0), kColumns, 1.0));
 
         PhosphorRenderer phosphor;
+        GpuTimer gpuPresent;
 
         bool animate = false;
         bool wasAnimating = false;
+        bool halo = true;
         double builtPhase = 0.0;    // fase usada no último envio de vértices do traço
         double previousPhase = 0.0; // fase do quadro anterior, para gerar os subquadros
         double lastTime = glfwGetTime();
@@ -209,6 +215,7 @@ int main()
             ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
             ImGui::Text("Subquadros por quadro: %d", kSubframes);
             ImGui::Checkbox("Animar fase (teste do rastro)", &animate);
+            ImGui::Checkbox("Halo do brilho", &halo);
             ImGui::End();
 
             ImGui::Render();
@@ -270,13 +277,23 @@ int main()
             }
             wasAnimating = animate;
 
-            phosphor.present(width, height);
+            // Halo ligado: ganho positivo; desligado: ganho zero, e o desfoque é pulado
+            const float glowGain = halo ? kGlowGain : 0.0f;
+
+            gpuPresent.begin();
+            phosphor.present(width, height, glowGain);
+            gpuPresent.end();
+
+            // A medição mais antiga pode ainda não estar pronta: nesse caso ela sai no quadro seguinte
+            double gpuMs = 0.0;
+            if (gpuPresent.readOldest(gpuMs))
+                stats.gpu.push_back(gpuMs);
 
             // A interface vem por último, para ficar por cima
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             glfwSwapBuffers(window);
 
-            // Relatório: medianas das etapas, para não deixar um pico isolado distorcer o resultado
+            // Relatório: medianas, para não deixar um pico isolado distorcer o resultado
             if (stats.frame.size() >= kReportEvery)
             {
                 std::printf("[perf] quadro %.2f ms", perf::median(stats.frame));
@@ -288,6 +305,14 @@ int main()
                                 perf::median(stats.draw));
                 }
                 std::printf(" (medianas de %zu quadros)\n", stats.frame.size());
+
+                if (!stats.gpu.empty())
+                {
+                    std::printf("[gpu] present (halo %s): mediana %.3f ms (%zu amostras)\n",
+                                halo ? "ligado" : "desligado",
+                                perf::median(stats.gpu),
+                                stats.gpu.size());
+                }
                 stats.clear();
             }
         }

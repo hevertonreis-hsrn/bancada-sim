@@ -287,10 +287,13 @@ void PhosphorRenderer::present(int screenWidth, int screenHeight, float glowGain
     if (texture_ == 0)
         return;
 
-    // 1) Halo: desfoque horizontal (acumulador -> A) e vertical (A -> B).
-    // O passo de 2 texels de tela corresponde a 1 texel da meia resolução.
-    drawBlur(texture_, glowFboA_, 2.0f / width_, 0.0f);
-    drawBlur(glowTexA_, glowFboB_, 0.0f, 1.0f / glowHeight_);
+    // 1) Halo: só roda com ganho positivo. Com o halo desligado, a GPU não gasta com o desfoque
+    if (glowGain > 0.0f)
+    {
+        glDisable(GL_BLEND);
+        drawBlur(texture_, glowFboA_, 2.0f / width_, 0.0f);
+        drawBlur(glowTexA_, glowFboB_, 0.0f, 1.0f / glowHeight_);
+    }
 
     // 2) Composição na tela: acumulador + halo, somados por cima da grade
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
