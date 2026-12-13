@@ -1,50 +1,34 @@
 #define GLFW_INCLUDE_NONE
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
-#include <cmath>
 #include <cstdio>
+#include <exception>
 #include <vector>
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
 #include "scope/phosphor.h"
 #include "scope/phosphor_renderer.h"
+#include "scope/resample.h"
 #include "scope/scope_grid.h"
 #include "scope/scope_math.h"
-#include "scope/subframe.h"
 #include "scope/trace_geometry.h"
 #include "scope/trace_renderer.h"
+#include "sim/rc_simulation.h"
 
 namespace
 {
 
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr std::size_t kColumns = 1600; // uma coluna por pixel, na largura atual
+    constexpr std::size_t kColumns = 1600;          // colunas de decimação, uma por pixel
+    constexpr std::size_t kSimulationPoints = 5001; // pontos da curva reamostrada na janela
     constexpr double kWindowWidthPx = 1600.0;
-    constexpr double kPhosphorHalfLifeSeconds = 0.2; // tempo até metade da intensidade cair
-    constexpr int kSubframes = 4;                    // fases intermediárias por quadro
-    constexpr float kGlowGain = 0.6f;                // força do halo quando ligado
+    constexpr double kVoltsPerDiv = 2.0;            // 5 V ficam em 2,5 divisões
+    constexpr double kPhosphorHalfLifeSeconds = 0.2;
+    constexpr float kGlowGain = 0.6f;
 
     void onGlfwError(int code, const char *description)
     {
         std::fprintf(stderr, "GLFW erro %d: %s\n", code, description);
-    }
-
-    // 10 ms de senoide de 2 Vp a 1 kHz, com passo de 1 µs; 'phase' desloca a onda no tempo
-    std::vector<double> makeSineSamples(double phase)
-    {
-        constexpr double kAmplitude = 2.0;
-        constexpr double kFrequency = 1000.0;
-        constexpr double kStep = 1e-6;
-        constexpr std::size_t kCount = 10001;
-
-        std::vector<double> samples;
-        samples.reserve(kCount);
-        for (std::size_t i = 0; i < kCount; ++i)
-        {
-            samples.push_back(kAmplitude * std::sin(2.0 * kPi * kFrequency * i * kStep + phase));
-        }
-        return samples;
     }
 
     // Decimação min/max, convertida para NDC e depois para retângulos de 2 px de largura
@@ -70,7 +54,8 @@ namespace
 
         // A tela tem 2 unidades NDC em kWindowWidthPx pixels: 1 px = 2 / kWindowWidthPx.
         // Meia largura de 1 px deixa cada coluna com 2 px de largura.
-        constexpr double kHalfWidthPx = 1.0;
+         // Provisório: espessura igual em x e y. Ver backlog: "separar halfWidth x/y".
+        constexpr double kHalfWidthPx = 2.0;
         const double halfWidth = kHalfWidthPx * 2.0 / kWindowWidthPx;
         const auto pts = scope::columnTriangles(ndc, halfWidth);
 
@@ -102,6 +87,23 @@ namespace
 
 int main()
 {
+    // A simulação roda uma vez, antes de abrir a janela
+    SimulatedTrace sim;
+    try
+    {
+        sim = runRcCircuit();
+    }
+    catch (const std::exception &e)
+    {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
+
+    // Reamostra v(n2) em pontos uniformes ao longo de toda a simulação
+    const auto samples = scope::resampleLinear(sim.time, sim.volts,
+                                               sim.time.front(), sim.time.back(),
+                                               kSimulationPoints);
+
     glfwSetErrorCallback(onGlfwError);
     if (!glfwInit())
         return 1;
@@ -145,15 +147,11 @@ int main()
         grid.setVertices(buildGridVertices(10, 8)); // 10 horizontais e 8 verticais, como no VSM
 
         TraceRenderer trace{Primitive::Triangles};
-        trace.setVertices(buildTraceVertices(makeSineSamples(0.0), kColumns, 1.0));
+        trace.setVertices(buildTraceVertices(samples, kColumns, kVoltsPerDiv));
 
         PhosphorRenderer phosphor;
 
-        bool animate = false;
-        bool wasAnimating = false;
         bool halo = true;
-        double builtPhase = 0.0;    // fase usada no último envio de vértices do traço
-        double previousPhase = 0.0; // fase do quadro anterior, para gerar os subquadros
         double lastTime = glfwGetTime();
 
         while (!glfwWindowShouldClose(window))
@@ -164,9 +162,6 @@ int main()
             const double dt = now - lastTime;
             lastTime = now;
 
-            // Com animação, a fase avança no tempo: 2 voltas por segundo, ajuste aqui
-            const double phase = 2.0 * kPi * 2.0 * now;
-
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
@@ -174,10 +169,9 @@ int main()
             ImGui::Begin("Bancada");
             ImGui::Text("%.0f FPS", ImGui::GetIO().Framerate);
             ImGui::Text("GPU: %s", reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
-            ImGui::Text("Traço: %zu colunas", kColumns);
+            ImGui::Text("Fonte: RC simulado pelo ngspice, v(n2)");
+            ImGui::Text("Janela: %.1f ms, %.0f V/div", sim.time.back() * 1000.0, kVoltsPerDiv);
             ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
-            ImGui::Text("Subquadros por quadro: %d", kSubframes);
-            ImGui::Checkbox("Animar fase (teste do rastro)", &animate);
             ImGui::Checkbox("Halo do brilho", &halo);
             ImGui::End();
 
@@ -199,36 +193,7 @@ int main()
             grid.draw(0.18f, 0.22f, 0.20f);
 
             phosphor.beginFrame(step);
-            if (animate)
-            {
-                // Ao ligar a animação, começa na fase atual para não haver salto
-                if (!wasAnimating)
-                    previousPhase = phase;
-
-                // Subquadros: fases intermediárias entre o quadro anterior e este,
-                // cada uma com uma parte igual da intensidade do quadro
-                const auto phases = scope::subframePhases(previousPhase, phase, kSubframes);
-                const float subStep = static_cast<float>(scope::subframeIntensity(step, kSubframes));
-                for (double p : phases)
-                {
-                    trace.setVertices(buildTraceVertices(makeSineSamples(p), kColumns, 1.0));
-                    phosphor.drawBeam(trace, subStep * 0.2f, subStep * 1.0f, subStep * 0.5f);
-                }
-
-                previousPhase = phase;
-                builtPhase = phase;
-            }
-            else
-            {
-                // Sem animação, o traço fica na fase 0: reenvia os vértices só uma vez, ao parar
-                if (builtPhase != 0.0)
-                {
-                    trace.setVertices(buildTraceVertices(makeSineSamples(0.0), kColumns, 1.0));
-                    builtPhase = 0.0;
-                }
-                phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
-            }
-            wasAnimating = animate;
+            phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
 
             // Halo ligado: ganho positivo; desligado: ganho zero, e o desfoque é pulado
             const float glowGain = halo ? kGlowGain : 0.0f;

@@ -21,5 +21,8 @@ add_executable(bancada_app
   main.cpp
   scope/trace_renderer.cpp
   scope/phosphor_renderer.cpp
-  gpu/gpu_timer.cpp)
+  gpu/gpu_timer.cpp
+  sim/rc_simulation.cpp)
 target_link_libraries(bancada_app PRIVATE imgui glad bancada_core)
+
+copy_ngspice_dll(bancada_app)
