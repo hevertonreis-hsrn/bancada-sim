@@ -5,10 +5,13 @@
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
+#include "engine/ngspice_engine.h"
+#include "model/rc_netlist.h"
 #include "scope/phosphor.h"
 #include "scope/phosphor_renderer.h"
 #include "scope/resample.h"
@@ -25,17 +28,39 @@ namespace
     constexpr std::size_t kColumns = 1600;          // colunas de decimação, uma por pixel
     constexpr std::size_t kSimulationPoints = 5001; // pontos da curva reamostrada na janela
     constexpr double kWindowWidthPx = 1600.0;
-    constexpr double kWindowSeconds = 5e-3;         // 5 períodos de 1 kHz na tela
-    constexpr double kVoltsPerDiv = 0.1;            // pico de 0,31 V ≈ 3,1 divisões
-    constexpr double kSearchFromSeconds = 5e-3;     // ignora o transitório de partida
-    constexpr double kTriggerLevelVolts = 0.0;
+    constexpr double kWindowPeriods = 4.0;          // quatro períodos na tela
     constexpr double kTriggerHysteresisVolts = 0.02;
+    constexpr double kDefaultFrequencyHz = 1000.0;
+    constexpr double kDefaultAmplitudeVolts = 2.0;
+    constexpr double kDefaultVoltsPerDiv = 0.1;
     constexpr double kPhosphorHalfLifeSeconds = 0.2;
     constexpr float kGlowGain = 0.6f;
 
     void onGlfwError(int code, const char *description)
     {
         std::fprintf(stderr, "GLFW erro %d: %s\n", code, description);
+    }
+
+    // Simula, dispara na subida na metade final da simulação e reamostra a janela
+    std::vector<double> acquire(NgSpiceEngine &engine, const SineSpec &spec)
+    {
+        const SimulatedTrace sim = runRcCircuit(engine, spec);
+        const double period = 1.0 / spec.frequencyHz;
+
+        // A metade final já passou do transitório de partida (5 τ)
+        const double searchFrom = sim.time.back() / 2.0;
+        const auto firstIdx = static_cast<std::size_t>(
+            std::lower_bound(sim.time.begin(), sim.time.end(), searchFrom) - sim.time.begin());
+
+        const auto trig = scope::findRisingTrigger(sim.volts, 0.0, kTriggerHysteresisVolts, firstIdx);
+        if (!trig)
+        {
+            throw std::runtime_error("gatilho nao encontrado: amplitude pequena demais ou sem cruzamento");
+        }
+
+        const double t0 = sim.time[*trig];
+        return scope::resampleLinear(sim.time, sim.volts, t0, t0 + kWindowPeriods * period,
+                                     kSimulationPoints);
     }
 
     // Decimação min/max, convertida para NDC e depois para retângulos de 2 px de largura
@@ -92,31 +117,19 @@ namespace
 
 int main()
 {
-    // Simula uma vez, dispara na subida e reamostra a janela de 5 ms a partir do disparo
-    std::vector<double> samples;
-    try
+    // O engine carrega uma vez e fica vivo durante todo o programa
+    NgSpiceEngine engine;
+    std::string error;
+    if (!engine.load(kNgspiceLibrary, error))
     {
-        const SimulatedTrace sim = runRcCircuit();
-
-        const auto firstIdx = static_cast<std::size_t>(
-            std::lower_bound(sim.time.begin(), sim.time.end(), kSearchFromSeconds) - sim.time.begin());
-
-        const auto trig = scope::findRisingTrigger(sim.volts, kTriggerLevelVolts,
-                                                   kTriggerHysteresisVolts, firstIdx);
-        if (!trig)
-        {
-            throw std::runtime_error("gatilho nao encontrado no sinal simulado");
-        }
-
-        const double t0 = sim.time[*trig];
-        samples = scope::resampleLinear(sim.time, sim.volts, t0, t0 + kWindowSeconds,
-                                        kSimulationPoints);
-    }
-    catch (const std::exception &e)
-    {
-        std::fprintf(stderr, "%s\n", e.what());
+        std::fprintf(stderr, "ngspice: %s\n", error.c_str());
         return 1;
     }
+
+    // Valores da interface; "Simular" aplica os valores atuais
+    double frequencyHz = kDefaultFrequencyHz;
+    double amplitudeVolts = kDefaultAmplitudeVolts;
+    double voltsPerDiv = kDefaultVoltsPerDiv;
 
     glfwSetErrorCallback(onGlfwError);
     if (!glfwInit())
@@ -161,11 +174,26 @@ int main()
         grid.setVertices(buildGridVertices(10, 8)); // 10 horizontais e 8 verticais, como no VSM
 
         TraceRenderer trace{Primitive::Triangles};
-        trace.setVertices(buildTraceVertices(samples, kColumns, kVoltsPerDiv));
-
         PhosphorRenderer phosphor;
-
         bool halo = true;
+        std::string message = "Pressione Simular";
+
+        // Simula com os valores atuais da interface e atualiza o traço; erros vão para a mensagem
+        auto simulate = [&]()
+        {
+            try
+            {
+                const SineSpec spec{frequencyHz, amplitudeVolts, 0.0};
+                trace.setVertices(buildTraceVertices(acquire(engine, spec), kColumns, voltsPerDiv));
+                message = "Simulacao atualizada";
+            }
+            catch (const std::exception &e)
+            {
+                message = e.what();
+            }
+        };
+        simulate();
+
         double lastTime = glfwGetTime();
 
         while (!glfwWindowShouldClose(window))
@@ -183,9 +211,19 @@ int main()
             ImGui::Begin("Bancada");
             ImGui::Text("%.0f FPS", ImGui::GetIO().Framerate);
             ImGui::Text("GPU: %s", reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
-            ImGui::Text("Fonte: senoide 1 kHz pelo ngspice, v(n2)");
-            ImGui::Text("Janela: %.1f ms, %.1f V/div", kWindowSeconds * 1000.0, kVoltsPerDiv);
-            ImGui::Text("Disparo: subida em %.1f V", kTriggerLevelVolts);
+            ImGui::Separator();
+            ImGui::InputDouble("Frequencia (Hz)", &frequencyHz, 100.0, 1000.0, "%.0f");
+            ImGui::InputDouble("Amplitude (V)", &amplitudeVolts, 0.1, 1.0, "%.2f");
+            ImGui::InputDouble("V/div", &voltsPerDiv, 0.01, 0.1, "%.2f");
+            if (ImGui::Button("Simular"))
+            {
+                simulate();
+            }
+            ImGui::TextWrapped("%s", message.c_str());
+            ImGui::Separator();
+            ImGui::Text("Fonte: senoide pelo ngspice, v(n2)");
+            ImGui::Text("Janela: %.0f periodos (%.2f ms)", kWindowPeriods,
+                        frequencyHz > 0.0 ? kWindowPeriods * 1000.0 / frequencyHz : 0.0);
             ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
             ImGui::Checkbox("Halo do brilho", &halo);
             ImGui::End();
