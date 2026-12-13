@@ -10,7 +10,8 @@ add_executable(core_tests
   subframe_test.cpp
   statistics_test.cpp
   glow_kernel_test.cpp
-  resample_test.cpp)
+  resample_test.cpp
+  trigger_test.cpp)
 
 target_link_libraries(core_tests PRIVATE bancada_core Catch2::Catch2WithMain)
 copy_ngspice_dll(core_tests)
