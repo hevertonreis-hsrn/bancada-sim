@@ -44,7 +44,8 @@ add_library(bancada_core STATIC
   core/scope/subframe.cpp
   core/scope/glow_kernel.cpp
   core/scope/resample.cpp
-  core/perf/statistics.cpp)
+  core/perf/statistics.cpp
+  core/scope/trigger.cpp)
 target_include_directories(bancada_core PUBLIC
   ${CMAKE_SOURCE_DIR}/core
   ${CMAKE_SOURCE_DIR}/core/engine)
