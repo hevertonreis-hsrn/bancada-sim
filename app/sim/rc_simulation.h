@@ -1,5 +1,8 @@
 #pragma once
 #include <vector>
+#include "model/rc_netlist.h"
+
+class NgSpiceEngine;
 
 // Resultado de uma simulação transiente: instantes e tensão de um nó
 struct SimulatedTrace
@@ -8,6 +11,6 @@ struct SimulatedTrace
     std::vector<double> volts;
 };
 
-// Roda o RC (V1 = 5 V, R1 = 1 kΩ, C1 = 1 µF) no ngspice e devolve v(n2).
-// Lança std::runtime_error se a biblioteca não carregar, o circuito for inválido ou a simulação falhar.
-SimulatedTrace runRcCircuit();
+// Monta o RC com a especificação, roda no engine já carregado e devolve v(n2).
+// Lança std::invalid_argument para especificação inválida e std::runtime_error para falhas do ngspice.
+SimulatedTrace runRcCircuit(NgSpiceEngine &engine, const SineSpec &spec);
