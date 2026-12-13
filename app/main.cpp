@@ -1,8 +1,10 @@
 #define GLFW_INCLUDE_NONE
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
+#include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <stdexcept>
 #include <vector>
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
@@ -14,6 +16,7 @@
 #include "scope/scope_math.h"
 #include "scope/trace_geometry.h"
 #include "scope/trace_renderer.h"
+#include "scope/trigger.h"
 #include "sim/rc_simulation.h"
 
 namespace
@@ -22,7 +25,11 @@ namespace
     constexpr std::size_t kColumns = 1600;          // colunas de decimação, uma por pixel
     constexpr std::size_t kSimulationPoints = 5001; // pontos da curva reamostrada na janela
     constexpr double kWindowWidthPx = 1600.0;
-    constexpr double kVoltsPerDiv = 2.0;            // 5 V ficam em 2,5 divisões
+    constexpr double kWindowSeconds = 5e-3;         // 5 períodos de 1 kHz na tela
+    constexpr double kVoltsPerDiv = 0.1;            // pico de 0,31 V ≈ 3,1 divisões
+    constexpr double kSearchFromSeconds = 5e-3;     // ignora o transitório de partida
+    constexpr double kTriggerLevelVolts = 0.0;
+    constexpr double kTriggerHysteresisVolts = 0.02;
     constexpr double kPhosphorHalfLifeSeconds = 0.2;
     constexpr float kGlowGain = 0.6f;
 
@@ -52,9 +59,7 @@ namespace
             });
         }
 
-        // A tela tem 2 unidades NDC em kWindowWidthPx pixels: 1 px = 2 / kWindowWidthPx.
-        // Meia largura de 1 px deixa cada coluna com 2 px de largura.
-         // Provisório: espessura igual em x e y. Ver backlog: "separar halfWidth x/y".
+        // Provisório: espessura igual em x e y. Ver backlog: "separar halfWidth x/y".
         constexpr double kHalfWidthPx = 2.0;
         const double halfWidth = kHalfWidthPx * 2.0 / kWindowWidthPx;
         const auto pts = scope::columnTriangles(ndc, halfWidth);
@@ -87,22 +92,31 @@ namespace
 
 int main()
 {
-    // A simulação roda uma vez, antes de abrir a janela
-    SimulatedTrace sim;
+    // Simula uma vez, dispara na subida e reamostra a janela de 5 ms a partir do disparo
+    std::vector<double> samples;
     try
     {
-        sim = runRcCircuit();
+        const SimulatedTrace sim = runRcCircuit();
+
+        const auto firstIdx = static_cast<std::size_t>(
+            std::lower_bound(sim.time.begin(), sim.time.end(), kSearchFromSeconds) - sim.time.begin());
+
+        const auto trig = scope::findRisingTrigger(sim.volts, kTriggerLevelVolts,
+                                                   kTriggerHysteresisVolts, firstIdx);
+        if (!trig)
+        {
+            throw std::runtime_error("gatilho nao encontrado no sinal simulado");
+        }
+
+        const double t0 = sim.time[*trig];
+        samples = scope::resampleLinear(sim.time, sim.volts, t0, t0 + kWindowSeconds,
+                                        kSimulationPoints);
     }
     catch (const std::exception &e)
     {
         std::fprintf(stderr, "%s\n", e.what());
         return 1;
     }
-
-    // Reamostra v(n2) em pontos uniformes ao longo de toda a simulação
-    const auto samples = scope::resampleLinear(sim.time, sim.volts,
-                                               sim.time.front(), sim.time.back(),
-                                               kSimulationPoints);
 
     glfwSetErrorCallback(onGlfwError);
     if (!glfwInit())
@@ -169,8 +183,9 @@ int main()
             ImGui::Begin("Bancada");
             ImGui::Text("%.0f FPS", ImGui::GetIO().Framerate);
             ImGui::Text("GPU: %s", reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
-            ImGui::Text("Fonte: RC simulado pelo ngspice, v(n2)");
-            ImGui::Text("Janela: %.1f ms, %.0f V/div", sim.time.back() * 1000.0, kVoltsPerDiv);
+            ImGui::Text("Fonte: senoide 1 kHz pelo ngspice, v(n2)");
+            ImGui::Text("Janela: %.1f ms, %.1f V/div", kWindowSeconds * 1000.0, kVoltsPerDiv);
+            ImGui::Text("Disparo: subida em %.1f V", kTriggerLevelVolts);
             ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
             ImGui::Checkbox("Halo do brilho", &halo);
             ImGui::End();

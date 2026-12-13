@@ -6,11 +6,12 @@
 
 SimulatedTrace runRcCircuit()
 {
-    Circuit circuit("RC passa-baixas");
-    circuit.add(VoltageSource{"V1", "n1", "0", 5.0});
+    Circuit circuit("RC passa-baixas, senoide 1 kHz");
+    // Senoide: offset 0 V, amplitude 2 V (pico), frequência 1 kHz
+    circuit.add(SineSource{"V1", "n1", "0", 0.0, 2.0, 1000.0});
     circuit.add(Resistor{"R1", "n1", "n2", 1000.0});
     circuit.add(Capacitor{"C1", "n2", "0", 1e-6});
-    circuit.setTransient(1e-6, 5e-3); // passo de 1 µs até 5 ms (5 constantes de tempo)
+    circuit.setTransient(1e-6, 12e-3); // 12 períodos de 1 ms
 
     const auto problems = circuit.validate();
     if (!problems.empty())
