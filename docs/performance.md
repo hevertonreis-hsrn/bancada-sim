@@ -129,3 +129,14 @@ Ligue o checkbox **Animar fase** e espere ao menos 120 quadros para cada relató
 | Halo desligado | 1,76 ms | 1,25 a 2,12 ms | 17 relatórios de 120 quadros |
 
 O halo custa cerca de 3 ms por quadro na GPU. O custo não muda com a animação, porque depende do tamanho da tela. Sem o halo, a composição base já custa 1,76 ms (MSAA 4× em 1600 × 900). Não foi medido o quadro inteiro na GPU: o total ainda precisa de um cronômetro do início do quadro até o swap.
+
+### Renderização: quadro inteiro na GPU (Release, Intel UHD Graphics, 1600 × 900)
+
+| Animação | Halo | Mediana | Faixa observada | Relatórios |
+|---|---|---|---|---|
+| Ligada | Ligado | 7,04 ms | 6,28 a 7,87 ms | 15 |
+| Ligada | Desligado | 5,19 ms | 3,46 a 6,26 ms | 15 |
+| Desligada | Ligado | 7,23 ms | 5,89 a 8,29 ms | 12 |
+| Desligada | Desligado | 4,29 ms | 3,72 a 5,41 ms | 19 |
+
+O pior caso (animação e halo ligados) ocupa cerca de 42% do orçamento de 16,7 ms. O halo custa de 1,9 a 2,9 ms por quadro. A animação custa cerca de 0,9 ms com o halo desligado. Rodadas independentes deram resultados com diferença de até 0,2 ms nas medianas. O quadro sem halo e sem animação custa 4,3 ms, que inclui composição, grade, feixe e interface, e não foi separado.
