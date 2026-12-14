@@ -18,6 +18,7 @@
 #include "scope/scope_grid.h"
 #include "scope/scope_math.h"
 #include "scope/trace_geometry.h"
+#include "scope/trace_geometry_xy.h"
 #include "scope/trace_renderer.h"
 #include "scope/trigger.h"
 #include "sim/rc_simulation.h"
@@ -28,6 +29,9 @@ namespace
     constexpr std::size_t kColumns = 1600;          // colunas de decimação, uma por pixel
     constexpr std::size_t kSimulationPoints = 5001; // pontos da curva reamostrada na janela
     constexpr double kWindowWidthPx = 1600.0;
+    constexpr double kWindowHeightPx = 900.0;
+    constexpr double kHalfWidthXPx = 1.0;           // 2 px por coluna: traço cheio, com leve sobreposição
+    constexpr double kHalfWidthYPx = 2.0;           // extensão vertical para trechos íngremes
     constexpr double kWindowPeriods = 4.0;          // quatro períodos na tela
     constexpr double kTriggerHysteresisVolts = 0.02;
     constexpr double kDefaultFrequencyHz = 1000.0;
@@ -63,7 +67,7 @@ namespace
                                      kSimulationPoints);
     }
 
-    // Decimação min/max, convertida para NDC e depois para retângulos de 2 px de largura
+    // Decimação min/max, convertida para NDC e depois para retângulos de espessura fixa em pixels
     std::vector<float> buildTraceVertices(const std::vector<double> &samples,
                                           std::size_t columns,
                                           double voltsPerDiv)
@@ -84,10 +88,10 @@ namespace
             });
         }
 
-        // Provisório: espessura igual em x e y. Ver backlog: "separar halfWidth x/y".
-        constexpr double kHalfWidthPx = 2.0;
-        const double halfWidth = kHalfWidthPx * 2.0 / kWindowWidthPx;
-        const auto pts = scope::columnTriangles(ndc, halfWidth);
+        // Um pixel vale 2 / tamanho da janela em NDC; a meia-largura é metade disso
+        const double halfWidthX = kHalfWidthXPx * 2.0 / kWindowWidthPx;
+        const double halfWidthY = kHalfWidthYPx * 2.0 / kWindowHeightPx;
+        const auto pts = scope::columnTrianglesXY(ndc, halfWidthX, halfWidthY);
 
         std::vector<float> xy;
         xy.reserve(pts.size() * 2);

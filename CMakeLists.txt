@@ -46,7 +46,8 @@ add_library(bancada_core STATIC
   core/scope/resample.cpp
   core/perf/statistics.cpp
   core/scope/trigger.cpp
-  core/model/rc_netlist.cpp)
+  core/model/rc_netlist.cpp
+  core/scope/trace_geometry_xy.cpp)
 target_include_directories(bancada_core PUBLIC
   ${CMAKE_SOURCE_DIR}/core
   ${CMAKE_SOURCE_DIR}/core/engine)
