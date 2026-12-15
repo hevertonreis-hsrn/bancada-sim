@@ -22,6 +22,7 @@
 #include "scope/trigger.h"
 #include "sim/rc_simulation.h"
 #include "ui/layout.h"
+#include "ui/theme.h"
 
 namespace
 {
@@ -129,22 +130,21 @@ namespace
         return ImGui::Begin(name, nullptr, kFixedFlags | extra);
     }
 
-    // Pontos de fundo do canvas, como no mockup
-    void drawCanvasDots(const Rect &r)
+    // Pontos de fundo do canvas, na cor do tema
+    void drawCanvasDots(const ImVec4 &color)
     {
         ImDrawList *dl = ImGui::GetWindowDrawList();
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         constexpr float kSpacing = 20.0f;
-        const ImU32 color = IM_COL32(70, 76, 84, 255);
+        const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
         for (float y = origin.y + kSpacing; y < origin.y + avail.y; y += kSpacing)
         {
             for (float x = origin.x + kSpacing; x < origin.x + avail.x; x += kSpacing)
             {
-                dl->AddCircleFilled(ImVec2(x, y), 1.0f, color);
+                dl->AddCircleFilled(ImVec2(x, y), 1.5f, col);
             }
         }
-        (void)r;
     }
 
 } // namespace
@@ -164,6 +164,7 @@ int main()
     double frequencyHz = kDefaultFrequencyHz;
     double amplitudeVolts = kDefaultAmplitudeVolts;
     double voltsPerDiv = kDefaultVoltsPerDiv;
+    ThemeId themeId = ThemeId::Dark;
 
     glfwSetErrorCallback(onGlfwError);
     if (!glfwInit())
@@ -198,7 +199,7 @@ int main()
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::StyleColorsDark();
+    applyImGuiStyle(themeId);
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
@@ -267,12 +268,25 @@ int main()
                 ImGui::Button("Parar");
                 ImGui::EndDisabled();
                 ImGui::SameLine();
+
+                // Tema: o estilo do ImGui acompanha a troca
+                ImGui::SetNextItemWidth(120.0f);
+                int themeIndex = static_cast<int>(themeId);
+                if (ImGui::Combo("Tema", &themeIndex, "Escuro\0Claro\0"))
+                {
+                    themeId = static_cast<ThemeId>(themeIndex);
+                    applyImGuiStyle(themeId);
+                }
+                ImGui::SameLine();
                 ImGui::TextDisabled("circuito de exemplo: RC");
                 ImGui::SameLine(ImGui::GetWindowWidth() - 220.0f);
                 ImGui::Text("%.0f FPS  %s", ImGui::GetIO().Framerate,
                             reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
             }
             ImGui::End();
+
+            // Cores do tema escolhido neste quadro
+            const Theme &theme = themeFor(themeId);
 
             // Biblioteca de componentes (lista estática nesta etapa)
             if (beginAt("Biblioteca", layout.library))
@@ -306,11 +320,11 @@ int main()
             }
             ImGui::End();
 
-            // Canvas do esquema (fundo com grade; edição chega na etapa 3)
+            // Canvas do esquema (fundo com grade; edição chega na etapa 3.2)
             if (beginAt("Esquema", layout.canvas))
             {
-                drawCanvasDots(layout.canvas);
-                ImGui::TextDisabled("Esquema editável na etapa 3");
+                drawCanvasDots(theme.canvasDot);
+                ImGui::TextDisabled("Esquema editável na etapa 3.2");
             }
             ImGui::End();
 
@@ -351,21 +365,31 @@ int main()
 
             ImGui::Render();
 
-            // Fundo da janela inteira
+            // Fundo da janela inteira, na cor do tema
             glViewport(0, 0, width, height);
-            glClearColor(0.08f, 0.09f, 0.10f, 1.0f);
+            glClearColor(theme.clearColor.x, theme.clearColor.y, theme.clearColor.z, theme.clearColor.w);
             glClear(GL_COLOR_BUFFER_BIT);
 
-            // Traço: viewport restrito à área do gráfico, com origem no canto inferior esquerdo
+            // Área do gráfico: origem no canto inferior esquerdo
             const int gx = static_cast<int>(layout.scopeGraphic.x);
             const int gy = height - static_cast<int>(layout.scopeGraphic.y + layout.scopeGraphic.h);
+
+            // O osciloscópio tem fundo escuro nos dois temas: limpa só essa área com a cor dele
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(gx, gy, kScopeWidthPx, kScopeHeightPx);
+            glClearColor(theme.scopeBackground.x, theme.scopeBackground.y,
+                         theme.scopeBackground.z, theme.scopeBackground.w);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glDisable(GL_SCISSOR_TEST);
+
+            // Traço: viewport restrito à área do gráfico
             glViewport(gx, gy, kScopeWidthPx, kScopeHeightPx);
 
             // Fração renovada por quadro: a mesma no apagamento e no brilho do feixe.
             const double retained = scope::retainedFraction(dt, kPhosphorHalfLifeSeconds);
             const float step = static_cast<float>(1.0 - retained);
 
-            grid.draw(0.18f, 0.22f, 0.20f);
+            grid.draw(theme.scopeGrid.x, theme.scopeGrid.y, theme.scopeGrid.z);
             phosphor.beginFrame(step);
             phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
 
