@@ -17,28 +17,32 @@
 #include "scope/resample.h"
 #include "scope/scope_grid.h"
 #include "scope/scope_math.h"
-#include "scope/trace_geometry.h"
 #include "scope/trace_geometry_xy.h"
 #include "scope/trace_renderer.h"
 #include "scope/trigger.h"
 #include "sim/rc_simulation.h"
+#include "ui/layout.h"
 
 namespace
 {
 
-    constexpr std::size_t kColumns = 1600;          // colunas de decimação, uma por pixel
-    constexpr std::size_t kSimulationPoints = 5001; // pontos da curva reamostrada na janela
-    constexpr double kWindowWidthPx = 1600.0;
-    constexpr double kWindowHeightPx = 900.0;
-    constexpr double kHalfWidthXPx = 1.0;           // 2 px por coluna: traço cheio, com leve sobreposição
-    constexpr double kHalfWidthYPx = 2.0;           // extensão vertical para trechos íngremes
-    constexpr double kWindowPeriods = 4.0;          // quatro períodos na tela
+    constexpr std::size_t kColumns = kScopeWidthPx; // uma coluna por pixel do gráfico
+    constexpr std::size_t kSimulationPoints = 5001;
+    constexpr double kWindowWidthPx = kScopeWidthPx;
+    constexpr double kWindowHeightPx = kScopeHeightPx;
+    constexpr double kHalfWidthXPx = 1.0;   // 2 px por coluna: traço cheio, com leve sobreposição
+    constexpr double kHalfWidthYPx = 2.0;   // extensão vertical para trechos íngremes
+    constexpr double kWindowPeriods = 4.0;
     constexpr double kTriggerHysteresisVolts = 0.02;
     constexpr double kDefaultFrequencyHz = 1000.0;
     constexpr double kDefaultAmplitudeVolts = 2.0;
     constexpr double kDefaultVoltsPerDiv = 0.1;
     constexpr double kPhosphorHalfLifeSeconds = 0.2;
     constexpr float kGlowGain = 0.6f;
+
+    // Janelas do ImGui com posição e tamanho fixos (a etapa 3 pode trocar isso)
+    constexpr ImGuiWindowFlags kFixedFlags =
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse;
 
     void onGlfwError(int code, const char *description)
     {
@@ -88,7 +92,7 @@ namespace
             });
         }
 
-        // Um pixel vale 2 / tamanho da janela em NDC; a meia-largura é metade disso
+        // Um pixel vale 2 / tamanho do gráfico em NDC; a meia-largura é metade disso
         const double halfWidthX = kHalfWidthXPx * 2.0 / kWindowWidthPx;
         const double halfWidthY = kHalfWidthYPx * 2.0 / kWindowHeightPx;
         const auto pts = scope::columnTrianglesXY(ndc, halfWidthX, halfWidthY);
@@ -117,6 +121,32 @@ namespace
         return xy;
     }
 
+    // Abre uma janela do ImGui na área indicada; o chamador sempre chama ImGui::End
+    bool beginAt(const char *name, const Rect &r, ImGuiWindowFlags extra = 0)
+    {
+        ImGui::SetNextWindowPos(ImVec2(r.x, r.y), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(r.w, r.h), ImGuiCond_Always);
+        return ImGui::Begin(name, nullptr, kFixedFlags | extra);
+    }
+
+    // Pontos de fundo do canvas, como no mockup
+    void drawCanvasDots(const Rect &r)
+    {
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        constexpr float kSpacing = 20.0f;
+        const ImU32 color = IM_COL32(70, 76, 84, 255);
+        for (float y = origin.y + kSpacing; y < origin.y + avail.y; y += kSpacing)
+        {
+            for (float x = origin.x + kSpacing; x < origin.x + avail.x; x += kSpacing)
+            {
+                dl->AddCircleFilled(ImVec2(x, y), 1.0f, color);
+            }
+        }
+        (void)r;
+    }
+
 } // namespace
 
 int main()
@@ -130,7 +160,7 @@ int main()
         return 1;
     }
 
-    // Valores da interface; "Simular" aplica os valores atuais
+    // Valores da fonte; "Simular" aplica os valores atuais
     double frequencyHz = kDefaultFrequencyHz;
     double amplitudeVolts = kDefaultAmplitudeVolts;
     double voltsPerDiv = kDefaultVoltsPerDiv;
@@ -179,6 +209,7 @@ int main()
 
         TraceRenderer trace{Primitive::Triangles};
         PhosphorRenderer phosphor;
+        phosphor.resize(kScopeWidthPx, kScopeHeightPx);
         bool halo = true;
         std::string message = "Pressione Simular";
 
@@ -208,55 +239,141 @@ int main()
             const double dt = now - lastTime;
             lastTime = now;
 
+            int width, height;
+            glfwGetFramebufferSize(window, &width, &height);
+            const AppLayout layout = computeLayout(static_cast<float>(width), static_cast<float>(height));
+
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
 
-            ImGui::Begin("Bancada");
-            ImGui::Text("%.0f FPS", ImGui::GetIO().Framerate);
-            ImGui::Text("GPU: %s", reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
-            ImGui::Separator();
-            ImGui::InputDouble("Frequencia (Hz)", &frequencyHz, 100.0, 1000.0, "%.0f");
-            ImGui::InputDouble("Amplitude (V)", &amplitudeVolts, 0.1, 1.0, "%.2f");
-            ImGui::InputDouble("V/div", &voltsPerDiv, 0.01, 0.1, "%.2f");
-            if (ImGui::Button("Simular"))
+            // Barra de ferramentas: ações ainda não implementadas ficam desabilitadas
+            if (beginAt("##toolbar", layout.toolbar, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar))
             {
-                simulate();
+                ImGui::BeginDisabled();
+                ImGui::Button("Novo");
+                ImGui::SameLine();
+                ImGui::Button("Abrir");
+                ImGui::SameLine();
+                ImGui::Button("Salvar");
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Executar"))
+                {
+                    simulate();
+                }
+                ImGui::SameLine();
+                ImGui::BeginDisabled();
+                ImGui::Button("Parar");
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::TextDisabled("circuito de exemplo: RC");
+                ImGui::SameLine(ImGui::GetWindowWidth() - 220.0f);
+                ImGui::Text("%.0f FPS  %s", ImGui::GetIO().Framerate,
+                            reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
             }
-            ImGui::TextWrapped("%s", message.c_str());
-            ImGui::Separator();
-            ImGui::Text("Fonte: senoide pelo ngspice, v(n2)");
-            ImGui::Text("Janela: %.0f periodos (%.2f ms)", kWindowPeriods,
-                        frequencyHz > 0.0 ? kWindowPeriods * 1000.0 / frequencyHz : 0.0);
-            ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
-            ImGui::Checkbox("Halo do brilho", &halo);
+            ImGui::End();
+
+            // Biblioteca de componentes (lista estática nesta etapa)
+            if (beginAt("Biblioteca", layout.library))
+            {
+                if (ImGui::TreeNodeEx("Passivos", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    ImGui::BulletText("Resistor");
+                    ImGui::BulletText("Capacitor");
+                    ImGui::BulletText("Indutor");
+                    ImGui::TreePop();
+                }
+                if (ImGui::TreeNodeEx("Fontes", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    ImGui::BulletText("Fonte DC");
+                    ImGui::BulletText("Fonte de corrente");
+                    ImGui::BulletText("Senoidal");
+                    ImGui::BulletText("Pulso");
+                    ImGui::TreePop();
+                }
+                if (ImGui::TreeNodeEx("Ativos", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    ImGui::BulletText("Amp op");
+                    ImGui::TreePop();
+                }
+                if (ImGui::TreeNodeEx("Conexões", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    ImGui::BulletText("Terra");
+                    ImGui::BulletText("Nó");
+                    ImGui::TreePop();
+                }
+            }
+            ImGui::End();
+
+            // Canvas do esquema (fundo com grade; edição chega na etapa 3)
+            if (beginAt("Esquema", layout.canvas))
+            {
+                drawCanvasDots(layout.canvas);
+                ImGui::TextDisabled("Esquema editável na etapa 3");
+            }
+            ImGui::End();
+
+            // Inspetor (sem seleção nesta etapa)
+            if (beginAt("Inspetor", layout.inspector))
+            {
+                ImGui::TextDisabled("Nenhum item selecionado");
+            }
+            ImGui::End();
+
+            // Fonte senoidal: controles que já funcionam
+            if (beginAt("Fonte senoidal", layout.sourceControls))
+            {
+                ImGui::InputDouble("Frequencia (Hz)", &frequencyHz, 100.0, 1000.0, "%.0f");
+                ImGui::InputDouble("Amplitude (V)", &amplitudeVolts, 0.1, 1.0, "%.2f");
+                if (ImGui::Button("Simular"))
+                {
+                    simulate();
+                }
+                ImGui::TextWrapped("%s", message.c_str());
+            }
+            ImGui::End();
+
+            // Controles do osciloscópio: canal, base de tempo e gatilho (estáticos nesta etapa)
+            if (beginAt("Osciloscopio", layout.scopeControls))
+            {
+                ImGui::Checkbox("Halo do brilho", &halo);
+                ImGui::Separator();
+                ImGui::Text("Canal Y: v(n2), %.2f V/div", voltsPerDiv);
+                ImGui::InputDouble("V/div", &voltsPerDiv, 0.01, 0.1, "%.2f");
+                ImGui::Text("Janela: %.0f periodos (%.2f ms)", kWindowPeriods,
+                            frequencyHz > 0.0 ? kWindowPeriods * 1000.0 / frequencyHz : 0.0);
+                ImGui::Text("Fósforo: meia-vida de %.0f ms", kPhosphorHalfLifeSeconds * 1000.0);
+                ImGui::Separator();
+                ImGui::TextDisabled("Base de tempo, gatilho, cursores: etapa 5");
+            }
             ImGui::End();
 
             ImGui::Render();
 
-            int width, height;
-            glfwGetFramebufferSize(window, &width, &height);
-            phosphor.resize(width, height);
+            // Fundo da janela inteira
+            glViewport(0, 0, width, height);
+            glClearColor(0.08f, 0.09f, 0.10f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+
+            // Traço: viewport restrito à área do gráfico, com origem no canto inferior esquerdo
+            const int gx = static_cast<int>(layout.scopeGraphic.x);
+            const int gy = height - static_cast<int>(layout.scopeGraphic.y + layout.scopeGraphic.h);
+            glViewport(gx, gy, kScopeWidthPx, kScopeHeightPx);
 
             // Fração renovada por quadro: a mesma no apagamento e no brilho do feixe.
             const double retained = scope::retainedFraction(dt, kPhosphorHalfLifeSeconds);
             const float step = static_cast<float>(1.0 - retained);
 
-            glViewport(0, 0, width, height);
-            glClearColor(0.08f, 0.09f, 0.10f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-
-            // A grade vai direto para a tela; o traço passa pelo acumulador de fósforo
             grid.draw(0.18f, 0.22f, 0.20f);
-
             phosphor.beginFrame(step);
             phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
 
-            // Halo ligado: ganho positivo; desligado: ganho zero, e o desfoque é pulado
             const float glowGain = halo ? kGlowGain : 0.0f;
-            phosphor.present(width, height, glowGain);
+            phosphor.present(kScopeWidthPx, kScopeHeightPx, glowGain);
 
-            // A interface vem por último, para ficar por cima
+            // Interface por cima do traço: volta a usar a janela inteira
+            glViewport(0, 0, width, height);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             glfwSwapBuffers(window);
         }

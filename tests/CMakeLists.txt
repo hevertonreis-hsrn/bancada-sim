@@ -13,7 +13,8 @@ add_executable(core_tests
   resample_test.cpp
   trigger_test.cpp
   rc_netlist_test.cpp
-  trace_geometry_xy_test.cpp)
+  trace_geometry_xy_test.cpp
+  schematic_test.cpp)
 
 target_link_libraries(core_tests PRIVATE bancada_core Catch2::Catch2WithMain)
 copy_ngspice_dll(core_tests)
