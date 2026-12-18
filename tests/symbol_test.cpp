@@ -165,3 +165,12 @@ TEST_CASE("terra gira o terminal e as barras mantem a quantidade")
     CHECK(t.shapes.size() == base.shapes.size());
     CHECK(near(t.pins[0].direction, {0.0, -1.0}));
 }
+
+TEST_CASE("juncao tem um terminal na origem e nenhum desenho proprio")
+{
+    const auto s = symbolFor(PartKind::Junction);
+    REQUIRE(s.pins.size() == 1);
+    CHECK(s.pins[0].position.x == 0.0);
+    CHECK(s.pins[0].position.y == 0.0);
+    CHECK(s.shapes.empty());
+}

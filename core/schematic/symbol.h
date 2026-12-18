@@ -1,9 +1,17 @@
 #pragma once
 #include <vector>
-#include "schematic/schematic.h"
 
 namespace schematic
 {
+    enum class PartKind
+    {
+        Resistor,
+        Capacitor,
+        SineSource,
+        Ground,
+        Junction
+    };
+
     // Rotações de 90° no sentido anti-horário
     enum class Orientation
     {

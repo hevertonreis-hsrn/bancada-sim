@@ -282,10 +282,15 @@ void PhosphorRenderer::drawBlur(unsigned int sourceTexture, unsigned int targetF
     glBindVertexArray(0);
 }
 
-void PhosphorRenderer::present(int screenWidth, int screenHeight, float glowGain)
+void PhosphorRenderer::present(int /*screenWidth*/, int /*screenHeight*/, float glowGain)
 {
     if (texture_ == 0)
         return;
+
+    // O chamador define a área do gráfico na janela antes de chamar.
+    // O desfoque troca o viewport, então guardamos o atual para restaurar depois.
+    GLint view[4];
+    glGetIntegerv(GL_VIEWPORT, view);
 
     // 1) Halo: só roda com ganho positivo. Com o halo desligado, a GPU não gasta com o desfoque
     if (glowGain > 0.0f)
@@ -295,9 +300,9 @@ void PhosphorRenderer::present(int screenWidth, int screenHeight, float glowGain
         drawBlur(glowTexA_, glowFboB_, 0.0f, 1.0f / glowHeight_);
     }
 
-    // 2) Composição na tela: acumulador + halo, somados por cima da grade
+    // 2) Composição na área do gráfico: acumulador + halo, somados por cima da grade
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, screenWidth, screenHeight);
+    glViewport(view[0], view[1], view[2], view[3]);
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
     glUseProgram(compositeProgram_);

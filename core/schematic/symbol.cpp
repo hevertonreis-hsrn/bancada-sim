@@ -88,6 +88,16 @@ namespace schematic
             return s;
         }
 
+        // Nó de junção: um terminal na origem e nenhum desenho próprio (o ponto é desenhado pelo canvas)
+        Symbol junctionSymbol()
+        {
+            Symbol s;
+            s.pins = {
+                {{0.0, 0.0}, {0.0, 1.0}},
+            };
+            return s;
+        }
+
         Point2 mirrorX(Point2 p)
         {
             return {-p.x, p.y};
@@ -126,6 +136,8 @@ namespace schematic
             return sineSourceSymbol();
         case PartKind::Ground:
             return groundSymbol();
+        case PartKind::Junction:
+            return junctionSymbol();
         }
         return {};
     }

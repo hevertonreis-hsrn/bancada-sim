@@ -24,7 +24,8 @@ add_executable(bancada_app
   gpu/gpu_timer.cpp
   sim/rc_simulation.cpp
   ui/layout.cpp
-  ui/theme.cpp)
+  ui/theme.cpp
+  ui/schematic_canvas.cpp)
 target_link_libraries(bancada_app PRIVATE imgui glad bancada_core)
 
 copy_ngspice_dll(bancada_app)

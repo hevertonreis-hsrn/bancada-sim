@@ -22,6 +22,7 @@
 #include "scope/trigger.h"
 #include "sim/rc_simulation.h"
 #include "ui/layout.h"
+#include "ui/schematic_canvas.h"
 #include "ui/theme.h"
 
 namespace
@@ -130,23 +131,6 @@ namespace
         return ImGui::Begin(name, nullptr, kFixedFlags | extra);
     }
 
-    // Pontos de fundo do canvas, na cor do tema
-    void drawCanvasDots(const ImVec4 &color)
-    {
-        ImDrawList *dl = ImGui::GetWindowDrawList();
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const ImVec2 avail = ImGui::GetContentRegionAvail();
-        constexpr float kSpacing = 20.0f;
-        const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
-        for (float y = origin.y + kSpacing; y < origin.y + avail.y; y += kSpacing)
-        {
-            for (float x = origin.x + kSpacing; x < origin.x + avail.x; x += kSpacing)
-            {
-                dl->AddCircleFilled(ImVec2(x, y), 1.5f, col);
-            }
-        }
-    }
-
 } // namespace
 
 int main()
@@ -213,6 +197,7 @@ int main()
         phosphor.resize(kScopeWidthPx, kScopeHeightPx);
         bool halo = true;
         std::string message = "Pressione Simular";
+        SchematicCanvas canvas;
 
         // Simula com os valores atuais da interface e atualiza o traço; erros vão para a mensagem
         auto simulate = [&]()
@@ -288,13 +273,15 @@ int main()
             // Cores do tema escolhido neste quadro
             const Theme &theme = themeFor(themeId);
 
-            // Biblioteca de componentes (lista estática nesta etapa)
+            // Biblioteca: componentes prontos abrem o modo de colocação; o resto ainda é lista
             if (beginAt("Biblioteca", layout.library))
             {
                 if (ImGui::TreeNodeEx("Passivos", ImGuiTreeNodeFlags_DefaultOpen))
                 {
-                    ImGui::BulletText("Resistor");
-                    ImGui::BulletText("Capacitor");
+                    if (ImGui::Selectable("Resistor"))
+                        canvas.beginPlacement(schematic::PartKind::Resistor);
+                    if (ImGui::Selectable("Capacitor"))
+                        canvas.beginPlacement(schematic::PartKind::Capacitor);
                     ImGui::BulletText("Indutor");
                     ImGui::TreePop();
                 }
@@ -302,7 +289,8 @@ int main()
                 {
                     ImGui::BulletText("Fonte DC");
                     ImGui::BulletText("Fonte de corrente");
-                    ImGui::BulletText("Senoidal");
+                    if (ImGui::Selectable("Senoidal"))
+                        canvas.beginPlacement(schematic::PartKind::SineSource);
                     ImGui::BulletText("Pulso");
                     ImGui::TreePop();
                 }
@@ -313,22 +301,22 @@ int main()
                 }
                 if (ImGui::TreeNodeEx("Conexões", ImGuiTreeNodeFlags_DefaultOpen))
                 {
-                    ImGui::BulletText("Terra");
+                    if (ImGui::Selectable("Terra"))
+                        canvas.beginPlacement(schematic::PartKind::Ground);
                     ImGui::BulletText("Nó");
                     ImGui::TreePop();
                 }
             }
             ImGui::End();
 
-            // Canvas do esquema (fundo com grade; edição chega na etapa 3.2)
+            // Canvas do esquema: colocar (clique), mover (arrastar), girar (R), espelhar (M), apagar (Delete)
             if (beginAt("Esquema", layout.canvas))
             {
-                drawCanvasDots(theme.canvasDot);
-                ImGui::TextDisabled("Esquema editável na etapa 3.2");
+                canvas.draw(theme);
             }
             ImGui::End();
 
-            // Inspetor (sem seleção nesta etapa)
+            // Inspetor (sem seleção detalhada nesta etapa)
             if (beginAt("Inspetor", layout.inspector))
             {
                 ImGui::TextDisabled("Nenhum item selecionado");
@@ -394,6 +382,7 @@ int main()
             phosphor.drawBeam(trace, step * 0.2f, step * 1.0f, step * 0.5f);
 
             const float glowGain = halo ? kGlowGain : 0.0f;
+            glViewport(gx, gy, kScopeWidthPx, kScopeHeightPx); // área do gráfico na janela
             phosphor.present(kScopeWidthPx, kScopeHeightPx, glowGain);
 
             // Interface por cima do traço: volta a usar a janela inteira

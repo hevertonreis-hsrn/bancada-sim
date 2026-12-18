@@ -1,4 +1,6 @@
 #include "schematic.h"
+#include <algorithm>
+#include <cstddef>
 #include <map>
 #include <numeric>
 #include <stdexcept>
@@ -18,31 +20,9 @@ namespace schematic
         }
     }
 
-    void Schematic::addPart(const std::string &name, PartKind kind)
-    {
-        for (const auto &p : parts_)
-        {
-            if (p.name == name)
-            {
-                throw std::invalid_argument("peca repetida: " + name);
-            }
-        }
-        parts_.push_back({name, kind});
-    }
-
-    void Schematic::connect(const PinRef &a, const PinRef &b)
-    {
-        wires_.push_back({slot(a), slot(b)});
-    }
-
-    std::size_t Schematic::partCount() const
-    {
-        return parts_.size();
-    }
-
     int Schematic::pinCount(PartKind kind)
     {
-        return kind == PartKind::Ground ? 1 : 2;
+        return (kind == PartKind::Ground || kind == PartKind::Junction) ? 1 : 2;
     }
 
     std::size_t Schematic::partIndex(const std::string &name) const
@@ -68,6 +48,89 @@ namespace schematic
         return 2 * i + static_cast<std::size_t>(pin.pin - 1);
     }
 
+    void Schematic::addPart(const std::string &name, PartKind kind, GridPoint at,
+                            Orientation orientation, bool mirrored)
+    {
+        for (const auto &p : parts_)
+        {
+            if (p.name == name)
+            {
+                throw std::invalid_argument("peca repetida: " + name);
+            }
+        }
+        parts_.push_back({name, kind, at, orientation, mirrored});
+    }
+
+    void Schematic::removePart(const std::string &name)
+    {
+        const std::size_t i = partIndex(name);
+        parts_.erase(parts_.begin() + static_cast<std::ptrdiff_t>(i));
+        wires_.erase(std::remove_if(wires_.begin(), wires_.end(),
+                                    [&name](const WireRef &w)
+                                    { return w.a.part == name || w.b.part == name; }),
+                     wires_.end());
+    }
+
+    void Schematic::setPlacement(const std::string &name, GridPoint at,
+                                 Orientation orientation, bool mirrored)
+    {
+        Part &p = parts_[partIndex(name)];
+        p.at = at;
+        p.orientation = orientation;
+        p.mirrored = mirrored;
+    }
+
+    void Schematic::connect(const PinRef &a, const PinRef &b)
+    {
+        (void)slot(a); // valida peça e pino
+        (void)slot(b);
+        wires_.push_back({a, b});
+    }
+
+    void Schematic::removeWire(std::size_t index)
+    {
+        if (index >= wires_.size())
+        {
+            throw std::out_of_range("fio inexistente");
+        }
+        wires_.erase(wires_.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+
+    Point2 Schematic::pinPosition(const PinRef &pin) const
+    {
+        (void)slot(pin); // valida peça e pino
+        const Part &p = parts_[partIndex(pin.part)];
+        const Symbol s = transformed(symbolFor(p.kind), p.orientation, p.mirrored);
+        const PinDef &def = s.pins[static_cast<std::size_t>(pin.pin - 1)];
+        return {p.at.x + def.position.x, p.at.y + def.position.y};
+    }
+
+    std::size_t Schematic::partCount() const
+    {
+        return parts_.size();
+    }
+
+    std::vector<Schematic::PartInfo> Schematic::parts() const
+    {
+        std::vector<PartInfo> out;
+        out.reserve(parts_.size());
+        for (const auto &p : parts_)
+        {
+            out.push_back({p.name, p.kind, p.at, p.orientation, p.mirrored});
+        }
+        return out;
+    }
+
+    std::size_t Schematic::wireCount() const
+    {
+        return wires_.size();
+    }
+
+    const std::vector<WireRef> &Schematic::wires() const
+    {
+        return wires_;
+    }
+
     std::string Schematic::netOf(const PinRef &target) const
     {
         const std::size_t n = 2 * parts_.size();
@@ -77,8 +140,8 @@ namespace schematic
         // Cada fio une os dois pinos
         for (const auto &w : wires_)
         {
-            const std::size_t ra = findRoot(parent, w.a);
-            const std::size_t rb = findRoot(parent, w.b);
+            const std::size_t ra = findRoot(parent, slot(w.a));
+            const std::size_t rb = findRoot(parent, slot(w.b));
             if (ra != rb)
             {
                 parent[rb] = ra;
@@ -111,5 +174,14 @@ namespace schematic
         }
 
         return names.at(findRoot(parent, slot(target)));
+    }
+
+    std::vector<Point2> routeOrthogonal(Point2 from, Point2 to)
+    {
+        if (from.x == to.x || from.y == to.y)
+        {
+            return {from, to};
+        }
+        return {from, {to.x, from.y}, to};
     }
 }
